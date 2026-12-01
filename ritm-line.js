@@ -35,6 +35,15 @@
     const savedRemixesSection = $("savedRemixesSection");
     const savedRemixesList = $("savedRemixesList");
 
+    const aiPanel = $("aiPanel");
+    const aiBadge = $("aiBadge");
+    const aiLog = $("aiLog");
+    const aiForm = $("aiForm");
+    const aiInput = $("aiInput");
+    const aiSend = $("aiSend");
+    const aiCancel = $("aiCancel");
+    const aiChips = $("aiChips");
+
     const BASE_PPS = 70;
     const PEAKS_PER_SEC = 100;
     const MAX_HISTORY = 100;
@@ -153,6 +162,538 @@
         return peaks;
     }
 
+    /* ---------- تحلیل صدا: BPM، گام و انرژی ---------- */
+
+    // این تحلیل‌ها «تقریبی» هستند و برای کمک به دستیار هوش مصنوعی و نمایش در کتابخانه استفاده می‌شوند.
+
+    const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    const CAMELOT_MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
+    const CAMELOT_MINOR = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+    const KS_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+    const KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+    const nextTick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+    function num(value, fallback) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
+    function mixToMono(buffer) {
+
+        const length = buffer.length;
+        const channels = buffer.numberOfChannels;
+        const mono = new Float32Array(length);
+
+        for (let c = 0; c < channels; c++) {
+            const data = buffer.getChannelData(c);
+            for (let i = 0; i < length; i++) {
+                mono[i] += data[i];
+            }
+        }
+
+        if (channels > 1) {
+            for (let i = 0; i < length; i++) {
+                mono[i] /= channels;
+            }
+        }
+
+        return mono;
+    }
+
+    function detectTempo(mono, sampleRate) {
+
+        const FPS = 200;
+        const hop = Math.max(1, Math.floor(sampleRate / FPS));
+        const fps = sampleRate / hop;
+        const limit = Math.min(mono.length, Math.floor(sampleRate * 150));
+        const frames = Math.floor(limit / hop);
+
+        if (frames < fps * 8) {
+            return null;
+        }
+
+        // دو باند: باس (کیک) و تیزی‌ها (اسنیر و هت). آهنگ‌های بی‌کیک هم ضرب دارند.
+        const alpha = 1 - Math.exp(-2 * Math.PI * 120 / sampleRate);
+        const eLow = new Float32Array(frames);
+        const eHigh = new Float32Array(frames);
+
+        let y1 = 0;
+        let y2 = 0;
+        let prev = 0;
+
+        for (let f = 0; f < frames; f++) {
+
+            let sumLow = 0;
+            let sumHigh = 0;
+            const base = f * hop;
+
+            for (let j = 0; j < hop; j++) {
+
+                const x = mono[base + j];
+
+                y1 += alpha * (x - y1);
+                y2 += alpha * (y1 - y2);
+                sumLow += y2 * y2;
+
+                const d = x - prev;
+                prev = x;
+                sumHigh += d * d;
+            }
+
+            eLow[f] = sumLow / hop;
+            eHigh[f] = sumHigh / hop;
+        }
+
+        const onset = new Float32Array(frames);
+
+        [eLow, eHigh].forEach(energy => {
+
+            let mean = 0;
+
+            for (let f = 0; f < frames; f++) {
+                mean += energy[f];
+            }
+
+            mean = mean / frames + 1e-12;
+
+            // لگاریتم نسبت به میانگین (مستقل از بلندی صدا) و هموارسازی ۳ فریمی
+            const logEnv = new Float32Array(frames);
+
+            for (let f = 0; f < frames; f++) {
+                logEnv[f] = Math.log(1 + energy[f] / mean);
+            }
+
+            const smooth = new Float32Array(frames);
+
+            for (let f = 1; f < frames - 1; f++) {
+                smooth[f] = (logEnv[f - 1] + logEnv[f] + logEnv[f + 1]) / 3;
+            }
+
+            const flux = new Float32Array(frames);
+
+            for (let f = 1; f < frames; f++) {
+                const d = smooth[f] - smooth[f - 1];
+                flux[f] = d > 0 ? d : 0;
+            }
+
+            // آستانه‌ی تطبیقی: کم کردن میانگین محلی (±۰٫۲ ثانیه)
+            const prefix = new Float64Array(frames + 1);
+
+            for (let f = 0; f < frames; f++) {
+                prefix[f + 1] = prefix[f] + flux[f];
+            }
+
+            const half = Math.round(fps * 0.2);
+            let positiveSum = 0;
+            const cleaned = new Float32Array(frames);
+
+            for (let f = 0; f < frames; f++) {
+
+                const lo = Math.max(0, f - half);
+                const hi = Math.min(frames, f + half + 1);
+                const local = (prefix[hi] - prefix[lo]) / (hi - lo);
+
+                cleaned[f] = Math.max(0, flux[f] - local * 1.5);
+                positiveSum += cleaned[f];
+            }
+
+            const scale = positiveSum / frames + 1e-9;
+
+            for (let f = 0; f < frames; f++) {
+                onset[f] += cleaned[f] / scale;
+            }
+        });
+
+        const lagMin = Math.floor(fps * 60 / 200);
+        const lagMax = Math.ceil(fps * 60 / 60);
+        const size = lagMax * 2 + 2;
+        const r = new Float32Array(size);
+
+        for (let lag = lagMin - 1; lag < size && lag < frames; lag++) {
+
+            let s = 0;
+
+            for (let i = 0; i + lag < frames; i++) {
+                s += onset[i] * onset[i + lag];
+            }
+
+            r[lag] = s / (frames - lag);
+        }
+
+        let best = -1;
+        let bestScore = -Infinity;
+        let rangeSum = 0;
+        let rangeCount = 0;
+
+        for (let lag = lagMin; lag <= lagMax; lag++) {
+
+            const bpm = 60 * fps / lag;
+            const prior = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 120) / 0.8, 2));
+            const score = (r[lag] + 0.5 * r[lag * 2]) * prior;
+
+            rangeSum += r[lag];
+            rangeCount++;
+
+            if (score > bestScore) {
+                bestScore = score;
+                best = lag;
+            }
+        }
+
+        if (best < 0 || !(r[best] > 0)) {
+            return null;
+        }
+
+        const confidence = r[best] / (rangeSum / rangeCount);
+
+        const y1v = r[best - 1];
+        const y2v = r[best];
+        const y3v = r[best + 1];
+        const denom = y1v - 2 * y2v + y3v;
+
+        let offset = 0;
+
+        if (denom < 0) {
+            offset = clamp(0.5 * (y1v - y3v) / denom, -1, 1);
+        }
+
+        let bpm = 60 * fps / (best + offset);
+
+        while (bpm < 70) {
+            bpm *= 2;
+        }
+
+        while (bpm >= 180) {
+            bpm /= 2;
+        }
+
+        // پیدا کردن اولین بیت (فاز شبکه‌ی بیت)
+        const period = fps * 60 / bpm;
+
+        let bestPhase = 0;
+        let bestSum = -1;
+
+        for (let phase = 0; phase < period; phase += 0.5) {
+
+            let s = 0;
+
+            for (let t = phase; t < frames; t += period) {
+                s += onset[Math.round(t)] || 0;
+            }
+
+            if (s > bestSum) {
+                bestSum = s;
+                bestPhase = phase;
+            }
+        }
+
+        return {
+            bpm: Math.round(bpm * 10) / 10,
+            firstBeat: Math.round(bestPhase / fps * 1000) / 1000,
+            confidence
+        };
+    }
+
+    function fft(re, im) {
+
+        const n = re.length;
+
+        for (let i = 1, j = 0; i < n; i++) {
+
+            let bit = n >> 1;
+
+            for (; j & bit; bit >>= 1) {
+                j ^= bit;
+            }
+
+            j ^= bit;
+
+            if (i < j) {
+                let t = re[i]; re[i] = re[j]; re[j] = t;
+                t = im[i]; im[i] = im[j]; im[j] = t;
+            }
+        }
+
+        for (let len = 2; len <= n; len <<= 1) {
+
+            const angle = -2 * Math.PI / len;
+            const wlr = Math.cos(angle);
+            const wli = Math.sin(angle);
+            const half = len >> 1;
+
+            for (let i = 0; i < n; i += len) {
+
+                let wr = 1;
+                let wi = 0;
+
+                for (let j = 0; j < half; j++) {
+
+                    const a = i + j;
+                    const b = a + half;
+
+                    const vr = re[b] * wr - im[b] * wi;
+                    const vi = re[b] * wi + im[b] * wr;
+
+                    re[b] = re[a] - vr;
+                    im[b] = im[a] - vi;
+                    re[a] += vr;
+                    im[a] += vi;
+
+                    const nwr = wr * wlr - wi * wli;
+                    wi = wr * wli + wi * wlr;
+                    wr = nwr;
+                }
+            }
+        }
+    }
+
+    function pearson(a, b) {
+
+        const n = a.length;
+
+        let ma = 0;
+        let mb = 0;
+
+        for (let i = 0; i < n; i++) {
+            ma += a[i];
+            mb += b[i];
+        }
+
+        ma /= n;
+        mb /= n;
+
+        let cov = 0;
+        let da = 0;
+        let db = 0;
+
+        for (let i = 0; i < n; i++) {
+            cov += (a[i] - ma) * (b[i] - mb);
+            da += (a[i] - ma) ** 2;
+            db += (b[i] - mb) ** 2;
+        }
+
+        return da && db ? cov / Math.sqrt(da * db) : 0;
+    }
+
+    function detectKey(mono, sampleRate) {
+
+        const factor = Math.max(1, Math.round(sampleRate / 11025));
+        const sr2 = sampleRate / factor;
+        const N = 4096;
+        const hop = 2048;
+
+        const total = Math.floor(mono.length / factor);
+        const want = Math.floor(sr2 * 45);
+        const startIdx = total > want ? Math.floor((total - want) * 0.4) : 0;
+        const endIdx = Math.min(total, startIdx + want);
+
+        if (endIdx - startIdx < N * 4) {
+            return null;
+        }
+
+        const ds = new Float32Array(endIdx - startIdx);
+
+        for (let i = 0; i < ds.length; i++) {
+
+            let s = 0;
+            const base = (startIdx + i) * factor;
+
+            for (let j = 0; j < factor; j++) {
+                s += mono[base + j];
+            }
+
+            ds[i] = s / factor;
+        }
+
+        const hann = new Float32Array(N);
+
+        for (let i = 0; i < N; i++) {
+            hann[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1));
+        }
+
+        const binPc = new Int8Array(N / 2).fill(-1);
+
+        for (let k = 1; k < N / 2; k++) {
+
+            const f = k * sr2 / N;
+
+            if (f >= 110 && f <= 2000) {
+                binPc[k] = (((Math.round(12 * Math.log2(f / 440)) + 9) % 12) + 12) % 12;
+            }
+        }
+
+        const chroma = new Float64Array(12);
+        const re = new Float32Array(N);
+        const im = new Float32Array(N);
+
+        for (let pos = 0; pos + N <= ds.length; pos += hop) {
+
+            for (let i = 0; i < N; i++) {
+                re[i] = ds[pos + i] * hann[i];
+                im[i] = 0;
+            }
+
+            fft(re, im);
+
+            for (let k = 1; k < N / 2; k++) {
+                if (binPc[k] >= 0) {
+                    chroma[binPc[k]] += Math.hypot(re[k], im[k]);
+                }
+            }
+        }
+
+        let bestScore = -Infinity;
+        let bestPc = 0;
+        let bestMinor = false;
+
+        for (let pc = 0; pc < 12; pc++) {
+
+            const rotated = i => chroma[(i + pc) % 12];
+
+            const major = [];
+            const minor = [];
+
+            for (let i = 0; i < 12; i++) {
+                major.push(rotated(i));
+                minor.push(rotated(i));
+            }
+
+            const sMajor = pearson(major, KS_MAJOR);
+            const sMinor = pearson(minor, KS_MINOR);
+
+            if (sMajor > bestScore) {
+                bestScore = sMajor;
+                bestPc = pc;
+                bestMinor = false;
+            }
+
+            if (sMinor > bestScore) {
+                bestScore = sMinor;
+                bestPc = pc;
+                bestMinor = true;
+            }
+        }
+
+        if (!(bestScore > 0.3)) {
+            return null;
+        }
+
+        return {
+            keyName: NOTE_NAMES[bestPc] + (bestMinor ? "m" : ""),
+            camelot: (bestMinor ? CAMELOT_MINOR[bestPc] : CAMELOT_MAJOR[bestPc]) + (bestMinor ? "A" : "B")
+        };
+    }
+
+    function computeEnergy(mono, sampleRate) {
+
+        const seconds = Math.max(1, Math.ceil(mono.length / sampleRate));
+        const energy = new Float32Array(seconds);
+
+        let max = 0;
+
+        for (let s = 0; s < seconds; s++) {
+
+            const from = Math.floor(s * sampleRate);
+            const to = Math.min(mono.length, Math.floor((s + 1) * sampleRate));
+
+            let sum = 0;
+
+            for (let i = from; i < to; i++) {
+                sum += mono[i] * mono[i];
+            }
+
+            const rms = to > from ? Math.sqrt(sum / (to - from)) : 0;
+
+            energy[s] = rms;
+
+            if (rms > max) {
+                max = rms;
+            }
+        }
+
+        for (let s = 0; s < seconds; s++) {
+            energy[s] = max > 0 ? Math.sqrt(energy[s] / max) : 0;
+        }
+
+        return energy;
+    }
+
+    async function analyzeSong(buffer) {
+
+        const result = {
+            bpm: null,
+            firstBeat: 0,
+            keyName: null,
+            camelot: null,
+            energy: null
+        };
+
+        try {
+
+            const mono = mixToMono(buffer);
+
+            await nextTick();
+
+            const tempo = detectTempo(mono, buffer.sampleRate);
+
+            if (tempo && tempo.confidence >= 1.6) {
+                result.bpm = tempo.bpm;
+                result.firstBeat = tempo.firstBeat;
+            }
+
+            await nextTick();
+
+            const key = detectKey(mono, buffer.sampleRate);
+
+            if (key) {
+                result.keyName = key.keyName;
+                result.camelot = key.camelot;
+            }
+
+            await nextTick();
+
+            result.energy = computeEnergy(mono, buffer.sampleRate);
+
+        } catch (error) {
+            console.warn("Audio analysis failed:", error);
+        }
+
+        return result;
+    }
+
+    async function buildSong({ id, name, filename, url, buffer }) {
+
+        const analysis = await analyzeSong(buffer);
+
+        return {
+            id,
+            name,
+            filename,
+            url,
+            buffer,
+            duration: buffer.duration,
+            peaks: computePeaks(buffer),
+            ...analysis
+        };
+    }
+
+    function songMeta(song) {
+
+        const parts = [formatTime(song.duration)];
+
+        if (song.bpm) {
+            parts.push(`${toFa(Math.round(song.bpm))} BPM`);
+        }
+
+        if (song.keyName) {
+            parts.push(`${song.keyName} · ${song.camelot}`);
+        }
+
+        return parts.join("  ·  ");
+    }
+
+
     function drawWaveform(canvas, clip) {
         const ctx = canvas.getContext("2d");
         const w = canvas.width;
@@ -198,7 +739,8 @@
                 timeline: c.timeline,
                 fadeIn: c.fadeIn,
                 fadeOut: c.fadeOut,
-                volume: c.volume
+                volume: c.volume,
+                track: c.track || 0
             }))
         );
     }
@@ -226,6 +768,7 @@
         clips = JSON.parse(state)
             .map(c => ({
                 ...c,
+                track: c.track || 0,
                 song: songs.find(s => s.id === c.songId)
             }))
             .filter(c => c.song);
@@ -337,15 +880,15 @@
 
                 const backendSong = backendSongs[fileIndex];
 
-                songs.push({
+                setStatus(`در حال تحلیل BPM و گام «${file.name}» ...`);
+
+                songs.push(await buildSong({
                     id: backendSong ? (backendSong.id || backendSong.filename || backendSong.name) : uid(),
                     name: file.name,
                     filename: backendSong ? backendSong.filename : null,
                     url: backendSong ? `${API_BASE}${backendSong.url}` : null,
-                    buffer,
-                    duration: buffer.duration,
-                    peaks: computePeaks(buffer)
-                });
+                    buffer
+                }));
 
                 added++;
 
@@ -387,78 +930,6 @@
     });
 
 
-    async function loadBackendSongs() {
-
-        try {
-
-            setStatus("در حال دریافت آهنگ‌های ذخیره‌شده...");
-
-            const response = await fetch(`${API_BASE}/api/songs`);
-
-            if (!response.ok) {
-                throw new Error(`Songs request failed: ${response.status}`);
-            }
-
-            const result = await response.json();
-
-            if (!result.success || !Array.isArray(result.songs)) {
-                throw new Error("Invalid songs response");
-            }
-
-            for (const backendSong of result.songs) {
-
-                if (songs.some(song => song.id === backendSong.id)) {
-                    continue;
-                }
-
-                try {
-
-                    const audioResponse = await fetch(
-                        `${API_BASE}${backendSong.url}`
-                    );
-
-                    if (!audioResponse.ok) {
-                        continue;
-                    }
-
-                    const arrayBuffer = await audioResponse.arrayBuffer();
-                    const buffer = await decodeArrayBuffer(arrayBuffer);
-
-                    songs.push({
-                        id: backendSong.id,
-                        name: backendSong.name,
-                        filename: backendSong.filename,
-                        url: `${API_BASE}${backendSong.url}`,
-                        buffer,
-                        duration: buffer.duration,
-                        peaks: computePeaks(buffer)
-                    });
-
-                } catch (error) {
-                    console.error("Backend song load error:", error);
-                }
-            }
-
-            renderLibrary();
-
-            if (!selectedSong && songs.length) {
-                selectSong(songs[0]);
-            } else {
-                setStatus(
-                    songs.length
-                        ? "آهنگ‌های ذخیره‌شده آماده هستند."
-                        : "برای ساخت ریمیکس، یک آهنگ اضافه کن."
-                );
-            }
-
-        } catch (error) {
-
-            console.error("Backend songs load error:", error);
-            setStatus("اتصال به بک‌اند برای دریافت آهنگ‌ها برقرار نشد.");
-        }
-    }
-
-
     function renderLibrary() {
 
         library.innerHTML = "";
@@ -483,11 +954,12 @@
                 <div class="song-icon">♫</div>
                 <div class="song-info">
                     <strong></strong>
-                    <span>${formatTime(song.duration)}</span>
+                    <span></span>
                 </div>
             `;
 
             item.querySelector("strong").textContent = song.name;
+            item.querySelector("span").textContent = songMeta(song);
 
             item.addEventListener("click", () => selectSong(song));
 
@@ -500,7 +972,7 @@
         selectedSong = song;
 
         currentName.textContent = song.name;
-        currentInfo.textContent = `مدت آهنگ: ${formatTime(song.duration)}`;
+        currentInfo.textContent = songMeta(song);
 
         renderLibrary();
 
@@ -528,7 +1000,8 @@
             timeline: totalDuration(),
             fadeIn: 0,
             fadeOut: 0,
-            volume: 1
+            volume: 1,
+            track: 0
         };
 
         clips.push(clip);
@@ -603,6 +1076,7 @@
 
         element.style.left = `${clip.timeline * pixelsPerSecond}px`;
         element.style.width = `${width}px`;
+        element.style.setProperty("--lane", clip.track || 0);
 
         element.querySelector(".clip-time").textContent =
             `${formatTime(clip.start)} - ${formatTime(clip.end)}`;
@@ -718,6 +1192,14 @@
             clip.timeline = round2(Math.max(0, originalTimeline + delta));
 
             element.style.left = `${clip.timeline * pixelsPerSecond}px`;
+
+            const lane = laneFromY(event.clientY);
+
+            if (lane !== (clip.track || 0)) {
+                clip.track = lane;
+                element.style.setProperty("--lane", lane);
+                moved = true;
+            }
         });
 
         const finish = () => {
@@ -1297,8 +1779,9 @@
 
         const tag = event.target.tagName;
         const typing =
-            tag === "INPUT" &&
-            (event.target.type === "number" || event.target.type === "text");
+            tag === "TEXTAREA" ||
+            (tag === "INPUT" &&
+                (event.target.type === "number" || event.target.type === "text"));
 
         const key = event.key.toLowerCase();
 
@@ -1441,6 +1924,7 @@
             clips = result.remix.data
                 .map(clip => ({
                     ...clip,
+                    track: clip.track || 0,
                     song: songs.find(song => song.id === clip.songId)
                 }))
                 .filter(clip => clip.song);
@@ -1502,6 +1986,7 @@
     function showSavedRemixes() {
         savedRemixesSection.style.display = "block";
         document.querySelector(".studio").style.display = "none";
+        aiPanel.style.display = "none";
 
         savedRemixesNav.classList.add("active");
         studioNav.classList.remove("active");
@@ -1513,6 +1998,7 @@
     function showStudio() {
         savedRemixesSection.style.display = "none";
         document.querySelector(".studio").style.display = "";
+        aiPanel.style.display = "";
 
         savedRemixesNav.classList.remove("active");
         studioNav.classList.add("active");
@@ -1579,15 +2065,13 @@
                         throw new Error("empty audio");
                     }
 
-                    songs.push({
+                    songs.push(await buildSong({
                         id: stableId,
                         name: item.name,
                         filename: item.filename || item.name,
                         url: `${API_BASE}${item.url}`,
-                        buffer,
-                        duration: buffer.duration,
-                        peaks: computePeaks(buffer)
-                    });
+                        buffer
+                    }));
 
                     added++;
 
@@ -1625,12 +2109,449 @@
     }
 
 
+    /* ---------- خطوط (لین‌ها) روی خط زمان ---------- */
+
+    // دو لین A و B؛ برای کراس‌فید قطعه‌های همپوشان را روی لین‌های مختلف می‌گذاریم.
+
+    function createLaneBackgrounds() {
+
+        for (let lane = 1; lane >= 0; lane--) {
+
+            const bg = document.createElement("div");
+
+            bg.className = "lane-bg";
+            bg.dataset.label = lane === 0 ? "A" : "B";
+            bg.style.setProperty("--lane", lane);
+
+            track.insertBefore(bg, track.firstChild);
+        }
+    }
+
+    function laneFromY(clientY) {
+
+        const cs = getComputedStyle(track);
+
+        const top = parseFloat(cs.getPropertyValue("--lane-top")) || 26;
+        const height = parseFloat(cs.getPropertyValue("--lane-h")) || 118;
+        const gap = parseFloat(cs.getPropertyValue("--lane-gap")) || 12;
+
+        const y = clientY - track.getBoundingClientRect().top;
+
+        return y > top + height + gap / 2 ? 1 : 0;
+    }
+
+
+    /* ---------- دستیار هوش مصنوعی (ChatGPT از طریق بک‌اند) ---------- */
+
+    // کلید OpenAI هرگز در مرورگر نیست؛ مرورگر فقط به بک‌اند خودت درخواست می‌دهد
+    // و بک‌اند (فایل ai-route.js) با OpenAI صحبت می‌کند.
+
+    const AI_CHIPS = [
+        {
+            label: "ریمیکس خودکار ۶۰ ثانیه‌ای",
+            prompt: "یک ریمیکس حدود ۶۰ ثانیه‌ای از آهنگ‌های کتابخانه بساز؛ با شروع آرام و پرانرژی‌تر شدن تدریجی."
+        },
+        {
+            label: "میکس DJ با کراس‌فید",
+            prompt: "آهنگ‌ها را مثل یک میکس DJ پشت سر هم بچین؛ بین هر دو قطعه ۲ تا ۴ ثانیه همپوشانی با کراس‌فید روان بگذار."
+        },
+        {
+            label: "فقط بخش‌های پرانرژی",
+            prompt: "از هر آهنگ پرانرژی‌ترین بخش (مثل دراپ یا کورس) را پیدا کن و آن‌ها را کنار هم بچین."
+        },
+        {
+            label: "ریمیکس آرام و سینمایی",
+            prompt: "یک ریمیکس آرام و سینمایی بساز؛ با فید طولانی و بخش‌های کم‌انرژی."
+        },
+        {
+            label: "ریمیکس فعلی را کوتاه کن",
+            prompt: "ریمیکس فعلی را تقریباً نصف کن و فقط بهترین بخش‌ها را نگه دار."
+        }
+    ];
+
+    let aiHistory = [];
+    let aiBusy = false;
+    let aiAbort = null;
+
+    function addAiMessage(role, text, extraClass) {
+
+        const hint = aiLog.querySelector(".ai-hint");
+
+        if (hint) {
+            hint.remove();
+        }
+
+        const item = document.createElement("div");
+
+        item.className = `ai-msg ${role}${extraClass ? " " + extraClass : ""}`;
+        item.textContent = text;
+
+        aiLog.appendChild(item);
+        aiLog.scrollTop = aiLog.scrollHeight;
+
+        return item;
+    }
+
+    function addUndoButton(message, snapshotIndex) {
+
+        const button = document.createElement("button");
+
+        button.type = "button";
+        button.className = "ai-undo";
+        button.textContent = "↶ واگرد این تغییر";
+
+        button.addEventListener("click", () => {
+
+            // فقط وقتی تغییر هوش مصنوعی آخرین تغییر است، واگرد همان را برمی‌گرداند
+            if (undoIndex === snapshotIndex) {
+                undo();
+            } else {
+                setStatus("بعد از این تغییر، کارهای دیگری انجام شده؛ از دکمه‌ی واگرد بالای خط زمان استفاده کن.");
+            }
+
+            button.remove();
+        });
+
+        message.appendChild(document.createElement("br"));
+        message.appendChild(button);
+    }
+
+    function setAiBusy(busy) {
+
+        aiBusy = busy;
+
+        aiSend.disabled = busy;
+        aiInput.disabled = busy;
+        aiCancel.hidden = !busy;
+
+        aiChips.querySelectorAll("button").forEach(button => {
+            button.disabled = busy;
+        });
+    }
+
+    async function checkAiStatus() {
+
+        try {
+
+            const response = await fetch(`${API_BASE}/api/ai/status`);
+
+            if (!response.ok) {
+                throw new Error(`Status failed: ${response.status}`);
+            }
+
+            const data = await response.json();
+
+            if (data.configured) {
+                aiBadge.textContent = `✓ متصل · ${data.model}`;
+                aiBadge.className = "ai-badge ok";
+            } else {
+                aiBadge.textContent = "⚠ کلید OpenAI روی سرور تنظیم نشده";
+                aiBadge.className = "ai-badge warn";
+            }
+
+        } catch (error) {
+
+            console.warn("AI status error:", error);
+
+            aiBadge.textContent = "⚠ مسیر هوش مصنوعی در بک‌اند پیدا نشد";
+            aiBadge.className = "ai-badge warn";
+        }
+    }
+
+    function energyDigits(song) {
+
+        if (!song.energy) {
+            return "";
+        }
+
+        let digits = "";
+
+        for (let i = 0; i < song.energy.length; i += 4) {
+
+            let sum = 0;
+            let count = 0;
+
+            for (let j = i; j < Math.min(song.energy.length, i + 4); j++) {
+                sum += song.energy[j];
+                count++;
+            }
+
+            digits += Math.min(9, Math.round((sum / count) * 9));
+        }
+
+        return digits;
+    }
+
+    function libraryForAI() {
+
+        return songs.slice(0, 30).map((song, index) => ({
+            index,
+            name: String(song.name).slice(0, 80),
+            duration: Math.round(song.duration * 10) / 10,
+            bpm: song.bpm || null,
+            firstBeat: song.bpm ? Math.round(song.firstBeat * 100) / 100 : null,
+            key: song.keyName || null,
+            camelot: song.camelot || null,
+            energy: energyDigits(song)
+        }));
+    }
+
+    function timelineForAI() {
+
+        return clips.slice(0, 60).map(clip => ({
+            song: songs.indexOf(clip.song),
+            from: round2(clip.start),
+            to: round2(clip.end),
+            at: round2(clip.timeline),
+            lane: clip.track || 0,
+            fade_in: round2(clip.fadeIn),
+            fade_out: round2(clip.fadeOut),
+            volume: round2(clip.volume)
+        }));
+    }
+
+    // پاسخ هوش مصنوعی هیچ‌وقت مستقیم اعمال نمی‌شود؛ همه‌ی مقدارها بررسی و محدود می‌شوند.
+    function applyAiPlan(plan) {
+
+        const rawClips = plan && Array.isArray(plan.clips) ? plan.clips.slice(0, 40) : [];
+
+        const created = [];
+
+        for (const raw of rawClips) {
+
+            if (!raw || typeof raw !== "object") {
+                continue;
+            }
+
+            const song = songs[Math.trunc(num(raw.song, -1))];
+
+            if (!song) {
+                continue;
+            }
+
+            let from = clamp(num(raw.from, 0), 0, Math.max(0, song.duration - 0.3));
+            let to = clamp(num(raw.to, from + 10), from + 0.3, song.duration);
+
+            // هم‌ترازی برش‌ها با بیت‌های آهنگ (اگر BPM تشخیص داده شده باشد)
+            if (song.bpm > 0) {
+
+                const beat = 60 / song.bpm;
+                const first = song.firstBeat || 0;
+
+                let qFrom = first + Math.round((from - first) / beat) * beat;
+                let qTo = first + Math.round((to - first) / beat) * beat;
+
+                while (qFrom < 0) {
+                    qFrom += beat;
+                }
+
+                if (qTo - qFrom < beat) {
+                    qTo = qFrom + beat;
+                }
+
+                if (qTo > song.duration) {
+                    qTo = first + Math.floor((song.duration - first) / beat) * beat;
+                }
+
+                if (qTo - qFrom >= beat) {
+                    from = qFrom;
+                    to = qTo;
+                }
+            }
+
+            const duration = to - from;
+            const maxFade = Math.min(10, duration);
+
+            created.push({
+                id: uid(),
+                songId: song.id,
+                song,
+                start: round2(from),
+                end: round2(to),
+                timeline: round2(Math.max(0, num(raw.at, 0))),
+                track: num(raw.lane, 0) >= 1 ? 1 : 0,
+                fadeIn: round2(clamp(num(raw.fade_in, 0), 0, maxFade)),
+                fadeOut: round2(clamp(num(raw.fade_out, 0), 0, maxFade)),
+                volume: clamp(num(raw.volume, 1), 0, 1)
+            });
+        }
+
+        if (!created.length) {
+            return 0;
+        }
+
+        if (audioContext) {
+            stopPlayback(true);
+        }
+
+        clips = plan.mode === "append" ? clips.concat(created) : created;
+        selectedClip = null;
+
+        saveState();
+        renderTimeline();
+        updateInspector();
+
+        timeline.scrollLeft = 0;
+
+        return created.length;
+    }
+
+    async function sendAi(text) {
+
+        text = String(text || "").trim();
+
+        if (!text || aiBusy) {
+            return;
+        }
+
+        if (!songs.length) {
+            addAiMessage("error", "اول چند آهنگ به کتابخانه اضافه کن تا دستیار بتواند ریمیکس بسازد.");
+            return;
+        }
+
+        addAiMessage("user", text);
+
+        const pending = addAiMessage("ai", "در حال فکر کردن و چیدن ریمیکس ...", "pending");
+
+        setAiBusy(true);
+
+        const controller = new AbortController();
+
+        aiAbort = controller;
+
+        const timer = setTimeout(() => controller.abort("timeout"), 120000);
+
+        try {
+
+            const response = await fetch(`${API_BASE}/api/ai/remix`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    request: text,
+                    history: aiHistory,
+                    library: libraryForAI(),
+                    timeline: timelineForAI()
+                }),
+                signal: controller.signal
+            });
+
+            let data = null;
+
+            try {
+                data = await response.json();
+            } catch {}
+
+            if (!response.ok || !data || !data.success) {
+                throw new Error((data && data.message) || `خطای سرور (${response.status})`);
+            }
+
+            const count = applyAiPlan(data.plan);
+
+            pending.remove();
+
+            const reply = String((data.plan && data.plan.message) || "انجام شد.");
+
+            const message = addAiMessage(
+                "ai",
+                count
+                    ? `${reply}\n\n✅ ${toFa(count)} قطعه روی خط زمان قرار گرفت.`
+                    : `${reply}\n\n(قطعه‌ای روی خط زمان اعمال نشد.)`
+            );
+
+            if (count) {
+                addUndoButton(message, undoIndex);
+                setStatus("ریمیکس پیشنهادی هوش مصنوعی روی خط زمان قرار گرفت.");
+            }
+
+            aiHistory.push(
+                { role: "user", content: text },
+                { role: "assistant", content: reply }
+            );
+
+            aiHistory = aiHistory.slice(-8);
+
+        } catch (error) {
+
+            pending.remove();
+
+            let message;
+
+            if (controller.signal.aborted) {
+                message = controller.signal.reason === "timeout"
+                    ? "پاسخ بیش از ۲ دقیقه طول کشید. دوباره تلاش کن."
+                    : "درخواست لغو شد.";
+            } else if (error instanceof TypeError) {
+                message = "اتصال به بک‌اند برقرار نشد. مطمئن شو سرور روی localhost:3000 روشن است.";
+            } else {
+                message = error.message;
+            }
+
+            addAiMessage("error", message);
+
+        } finally {
+
+            clearTimeout(timer);
+
+            aiAbort = null;
+
+            setAiBusy(false);
+        }
+    }
+
+    function initAi() {
+
+        AI_CHIPS.forEach(chip => {
+
+            const button = document.createElement("button");
+
+            button.type = "button";
+            button.className = "ai-chip";
+            button.textContent = chip.label;
+
+            button.addEventListener("click", () => sendAi(chip.prompt));
+
+            aiChips.appendChild(button);
+        });
+
+        aiForm.addEventListener("submit", event => {
+
+            event.preventDefault();
+
+            const text = aiInput.value;
+
+            aiInput.value = "";
+
+            sendAi(text);
+        });
+
+        aiInput.addEventListener("keydown", event => {
+
+            if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+                event.preventDefault();
+                aiForm.requestSubmit();
+            }
+        });
+
+        aiCancel.addEventListener("click", () => {
+            if (aiAbort) {
+                aiAbort.abort("user");
+            }
+        });
+
+        checkAiStatus();
+    }
+
+
     /* ---------- شروع ---------- */
 
+    createLaneBackgrounds();
     renderLibrary();
     renderTimeline();
     updateInspector();
     saveState();
+    initAi();
 
     // آهنگ‌هایی که قبلاً در بک‌اند ذخیره شده‌اند را هنگام باز شدن سایت می‌خوانیم.
     loadBackendSongs();
