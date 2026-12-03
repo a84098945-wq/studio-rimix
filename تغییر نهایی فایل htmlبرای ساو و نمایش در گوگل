@@ -1,0 +1,425 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Remix Studio | Online Music Remix Maker</title>
+
+    <meta name="description" content="با Remix Studio آهنگ‌های مورد علاقه‌ات را برش بزن، ترکیب کن و ریمیکس اختصاصی خودت را آنلاین بساز. ابزار حرفه‌ای ویرایش صدا و ساخت ریمیکس.">
+
+    <meta name="keywords" content="Remix Studio, ساخت ریمیکس آنلاین, ویرایش آهنگ, Music Remix Maker, Online Audio Editor, Music Mixing">
+
+    <meta name="author" content="Remix Studio">
+    <meta name="robots" content="index, follow">
+    <meta name="language" content="Persian">
+
+    <link rel="canonical" href="https://remixstudio-001-site1.itempurl.com/">
+
+    <link rel="stylesheet" href="Remix-Studio.css?v=4">
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Remix Studio | Online Music Remix Maker">
+    <meta property="og:description" content="Create your own music remixes online with Remix Studio. Edit, mix and customize your favorite tracks.">
+    <meta property="og:url" content="https://remixstudio-001-site1.itempurl.com/">
+    <meta property="og:site_name" content="Remix Studio">
+    <meta property="og:locale" content="fa_IR">
+    <meta property="og:locale:alternate" content="en_US">
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Remix Studio | Online Music Remix Maker">
+    <meta name="twitter:description" content="Create, edit and mix your favorite music online with Remix Studio.">
+
+    <!-- Theme -->
+    <meta name="theme-color" content="#111827">
+
+    <!-- Structured Data -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Remix Studio",
+        "url": "https://remixstudio-001-site1.itempurl.com/",
+        "description": "Online music remix maker and audio editing studio.",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Any",
+        "inLanguage": ["fa", "en"],
+        "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+        }
+    }
+    </script>
+
+</head>
+
+<body>
+
+<div class="page">
+
+    <header>
+        <div class="logo">
+            REMIX <span>STUDIO</span>
+        </div>
+
+        <nav>
+            <a href="#" id="savedRemixesNav">ریمیکس‌های ذخیره‌شده</a>
+            <a href="#" class="active" id="studioNav">ریمیکس</a>
+        </nav>
+    </header>
+
+    <main>
+
+        <div class="top-title">
+            <h1>استودیو آنلاین ساخت ریمیکس</h1>
+            <p>آهنگ‌های مورد علاقه‌ات را برش بزن، ترکیب کن و ریمیکس اختصاصی خودت را بساز.</p>
+        </div>
+
+        <section id="savedRemixesSection" class="panel saved-remixes-section" style="display:none;">
+
+            <div class="panel-header">
+                <h2>ریمیکس‌های ذخیره‌شده</h2>
+                <p>ریمیکس‌هایی که قبلاً ذخیره کرده‌ای را از اینجا دوباره باز کن.</p>
+            </div>
+
+            <div id="savedRemixesList" class="saved-remixes-list"></div>
+
+        </section>
+
+        <section class="studio">
+
+            <!-- Music Library -->
+
+            <aside class="panel library">
+
+                <div class="panel-header">
+                    <h2>کتابخانه آهنگ‌ها</h2>
+                    <p>آهنگ‌هایی را که می‌خواهی استفاده کنی اضافه کن.</p>
+                </div>
+
+                <label class="upload" for="files">
+                    <div>
+                        <strong>＋ افزودن آهنگ</strong>
+                        <span>چند فایل صوتی را انتخاب کن</span>
+                    </div>
+                </label>
+
+                <input id="files" type="file" accept="audio/*" multiple>
+
+                <div id="library"></div>
+
+            </aside>
+
+            <!-- Audio Editor -->
+
+            <section class="panel editor">
+
+                <div class="toolbar">
+
+                    <div class="toolbar-group">
+
+                        <button class="tool-btn" id="back">↶</button>
+                        <button class="tool-btn" id="forward">↷</button>
+
+                        <button class="tool-btn primary" id="play">
+                            ▶ پخش
+                        </button>
+
+                        <button class="tool-btn" id="playFromStart">
+                            ⏮ پخش از اول
+                        </button>
+
+                        <button class="tool-btn" id="add">
+                            ＋ افزودن قسمت
+                        </button>
+
+                        <button class="tool-btn danger" id="delete">
+                            حذف
+                        </button>
+
+                    </div>
+
+                    <div class="toolbar-group">
+
+                        <button class="tool-btn" id="zoomOut">−</button>
+                        <span id="zoomText">۱۰۰٪</span>
+                        <button class="tool-btn" id="zoomIn">＋</button>
+
+                        <button class="tool-btn primary" id="saveRemix">
+                            ذخیره ریمیکس
+                        </button>
+
+                        <button class="tool-btn primary" id="export">
+                            خروجی WAV
+                        </button>
+
+                    </div>
+
+                </div>
+
+                <div class="player">
+
+                    <div class="player-top">
+
+                        <div class="track-name">
+                            <strong id="currentName">هیچ آهنگی انتخاب نشده</strong>
+                            <span id="currentInfo">یک آهنگ را از کتابخانه انتخاب کن.</span>
+                        </div>
+
+                        <span id="currentTime">00:00</span>
+
+                    </div>
+
+                    <div class="progress">
+                        <div id="playerProgress"></div>
+                    </div>
+
+                </div>
+
+                <div class="timeline-wrap" id="timeline">
+
+                    <div class="ruler" id="ruler"></div>
+
+                    <div class="track" id="track">
+
+                        <div class="track-label">
+                            خط زمان ریمیکس
+                        </div>
+
+                        <div class="playhead" id="playhead"></div>
+
+                    </div>
+
+                </div>
+
+                <div class="timeline-footer">
+
+                    <span>خط زمان</span>
+                    <span id="status">برای ساخت ریمیکس، یک آهنگ اضافه کن.</span>
+
+                </div>
+
+            </section>
+
+            <!-- Clip Settings -->
+
+            <aside class="panel inspector">
+
+                <div class="panel-header">
+                    <h2>قطعه انتخاب‌شده</h2>
+                    <p>تنظیمات قسمت انتخاب‌شده را تغییر بده.</p>
+                </div>
+
+                <div class="inspector-content">
+
+                    <div class="selected-box">
+                        <strong id="clipName">قطعه‌ای انتخاب نشده</strong>
+                        <span>یک قطعه را از خط زمان انتخاب کن.</span>
+                    </div>
+
+                    <div class="field">
+                        <label>شروع <span>دقیقه:ثانیه</span></label>
+                        <input id="clipStart" type="text" value="0:00">
+                    </div>
+
+                    <div class="field">
+                        <label>پایان <span>دقیقه:ثانیه</span></label>
+                        <input id="clipEnd" type="text" value="0:10">
+                    </div>
+
+                    <div class="field">
+                        <label>محو شدن شروع <span id="fadeInValue">۰ ثانیه</span></label>
+                        <input class="range" id="fadeIn" type="range" min="0" max="10" step="0.1" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>محو شدن پایان <span id="fadeOutValue">۰ ثانیه</span></label>
+                        <input class="range" id="fadeOut" type="range" min="0" max="10" step="0.1" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>میزان صدا <span id="volumeValue">۱۰۰٪</span></label>
+                        <input class="range" id="volume" type="range" min="0" max="1" step="0.01" value="1">
+                    </div>
+
+                    <div class="field">
+                        <label>سرعت <span id="speedValue">۱×</span></label>
+                        <input class="range" id="speed" type="range" min="0.25" max="2" step="0.01" value="1">
+                    </div>
+
+                    <div class="field">
+                        <label>گام <span id="pitchValue">۰ نیم‌پرده</span></label>
+                        <input class="range" id="pitch" type="range" min="-12" max="12" step="1" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>پن <span id="panValue">مرکز</span></label>
+                        <input class="range" id="pan" type="range" min="-1" max="1" step="0.01" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>اکو <span id="echoValue">۰٪</span></label>
+                        <input class="range" id="echo" type="range" min="0" max="1" step="0.01" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>ریورب <span id="reverbValue">۰٪</span></label>
+                        <input class="range" id="reverb" type="range" min="0" max="1" step="0.01" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>بیس <span id="bassValue">۰ dB</span></label>
+                        <input class="range" id="bass" type="range" min="-12" max="12" step="1" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>تریبل <span id="trebleValue">۰ dB</span></label>
+                        <input class="range" id="treble" type="range" min="-12" max="12" step="1" value="0">
+                    </div>
+
+                    <div class="field">
+                        <label>پخش برعکس</label>
+                        <input id="reverse" type="checkbox">
+                    </div>
+
+                </div>
+
+                <div class="status" id="statusBottom">
+                    آماده برای ساخت ریمیکس.
+                </div>
+
+            </aside>
+
+        </section>
+
+        <!-- AI Assistant -->
+
+        <section class="panel ai-panel" id="aiPanel">
+
+            <div class="panel-header ai-head">
+
+                <div>
+                    <h2>✨ دستیار هوش مصنوعی ریمیکس</h2>
+                    <p>بگو چه ریمیکسی می‌خواهی؛ هوش مصنوعی قطعه‌ها را می‌چیند.</p>
+                </div>
+
+                <span class="ai-badge" id="aiBadge">
+                    در حال بررسی اتصال ...
+                </span>
+
+            </div>
+
+            <div class="ai-body">
+
+                <div class="ai-log" id="aiLog"></div>
+
+                <div class="ai-chips" id="aiChips"></div>
+
+                <form class="ai-form" id="aiForm">
+
+                    <textarea id="aiInput" rows="2" placeholder="مثلاً: یک ریمیکس ۶۰ ثانیه‌ای با شروع آرام و دراپ پرانرژی بساز"></textarea>
+
+                    <div class="ai-actions">
+
+                        <button type="submit" class="tool-btn primary" id="aiSend">
+                            ارسال
+                        </button>
+
+                        <button type="button" class="tool-btn danger" id="aiCancel" hidden>
+                            لغو
+                        </button>
+
+                    </div>
+
+                </form>
+
+            </div>
+
+        </section>
+
+        <!-- SEO Content Persian -->
+
+        <section class="panel" style="padding:20px; margin-top:25px;">
+
+            <h2>Remix Studio چیست؟</h2>
+
+            <p>
+                Remix Studio یک استودیوی آنلاین برای ساخت ریمیکس و ویرایش موسیقی است.
+                با استفاده از این ابزار می‌توانی آهنگ‌های مورد علاقه خود را وارد کنی،
+                قسمت‌های دلخواه را برش بزنی و آن‌ها را با یکدیگر ترکیب کنی.
+                بدون نیاز به نصب نرم‌افزار، موسیقی خودت را ویرایش کن و ریمیکس اختصاصی بساز.
+            </p>
+
+            <h3>امکانات Remix Studio</h3>
+
+            <ul>
+                <li>ساخت ریمیکس آنلاین بدون نیاز به نصب نرم‌افزار</li>
+                <li>افزودن و مدیریت فایل‌های صوتی</li>
+                <li>برش و جابه‌جایی قطعات آهنگ</li>
+                <li>تنظیم سرعت و گام موسیقی</li>
+                <li>تنظیم بیس و تریبل</li>
+                <li>افکت‌های صوتی اکو و ریورب</li>
+                <li>کنترل میزان صدا و پن</li>
+                <li>خروجی گرفتن با فرمت WAV</li>
+                <li>دستیار هوش مصنوعی ریمیکس</li>
+            </ul>
+
+            <h3>ساخت ریمیکس با Remix Studio</h3>
+
+            <p>
+                اگر به دنبال یک ابزار ساده برای میکس آهنگ، ویرایش فایل صوتی،
+                ساخت موسیقی و ترکیب آهنگ‌ها هستی، Remix Studio به تو کمک می‌کند
+                تا خلاقیت خودت را در ساخت ریمیکس به کار بگیری.
+            </p>
+
+        </section>
+
+        <!-- SEO Content English -->
+
+        <section class="panel" style="padding:20px; margin-top:20px;" lang="en" dir="ltr">
+
+            <h2>What is Remix Studio?</h2>
+
+            <p>
+                Remix Studio is an online music remix maker and audio editing studio.
+                It allows users to upload audio files, trim music tracks, combine audio clips,
+                adjust playback speed and volume, and create custom music remixes.
+            </p>
+
+            <h3>Remix Studio Features</h3>
+
+            <ul>
+                <li>Online music remix creation</li>
+                <li>Audio trimming and clip editing</li>
+                <li>Music mixing and track arrangement</li>
+                <li>Playback speed and pitch control</li>
+                <li>Bass and treble adjustment</li>
+                <li>Echo and reverb audio effects</li>
+                <li>Volume and stereo panning control</li>
+                <li>WAV audio export</li>
+                <li>AI-powered remix assistant</li>
+            </ul>
+
+            <h3>Create Your Own Music Remix</h3>
+
+            <p>
+                Start creating, mixing, and editing your favorite audio tracks
+                with Remix Studio, an online audio remix editor designed
+                to make music editing simple and accessible.
+            </p>
+
+        </section>
+
+    </main>
+
+</div>
+
+<script src="Remix-Studio.js?v=4"></script>
+
+</body>
+</html>
